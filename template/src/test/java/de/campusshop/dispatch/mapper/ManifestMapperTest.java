@@ -94,4 +94,48 @@ class ManifestMapperTest {
                 item.manifestKey()
         ));
     }
+
+    @Test
+    void recordCopiesEveryStoredFieldAndKeepsTheParcelOrder() {
+        List<RatedParcel> parcels = List.of(
+                new RatedParcel(1, "TRF-1", new BigDecimal("2.5"), standard, new BigDecimal("8.25")),
+                new RatedParcel(2, "TRF-350", new BigDecimal("1.0"), null, null),
+                new RatedParcel(3, "TRF-1", new BigDecimal("0.5"), standard, new BigDecimal("5.61"))
+        );
+
+        ShipmentRecord record = mapper.toRecord(item, parcels);
+
+        assertThat(record.manifestNo()).isEqualTo(item.manifestNo());
+        assertThat(record.carrierId()).isEqualTo(item.carrierId());
+        assertThat(record.dispatchDate()).isEqualTo(item.dispatchDate());
+        assertThat(record.registeredAt()).isEqualTo(item.registeredAt());
+        assertThat(record.state()).isEqualTo(item.state());
+        assertThat(record.parcelCount()).isEqualTo(item.parcelCount());
+        assertThat(record.parcels()).extracting(ParcelCharge::parcelNo).containsExactly(1, 2, 3);
+        assertThat(record.parcels()).extracting(ParcelCharge::rating)
+                .containsExactly(Rating.RATED, Rating.UNRATED, Rating.RATED);
+        assertThat(record.parcels().get(2).charge()).isEqualByComparingTo("5.61");
+    }
+
+    @Test
+    void recordWithoutParcelsHasAnEmptyList() {
+        ShipmentRecord record = mapper.toRecord(item, List.of());
+
+        assertThat(record.parcels()).isNotNull().isEmpty();
+    }
+
+    @Test
+    void transitDaysIsNotPartOfTheInternalTariff() {
+        // the same tariff with a different transitDays maps to an equal Tariff
+        TariffResponse slow = new TariffResponse("TRF-1", "Standard", new BigDecimal("4.50"), new BigDecimal("1.20"),
+                new BigDecimal("0.10"), 9);
+
+        assertThat(mapper.toTariff(slow)).isEqualTo(standard);
+    }
+
+    @Test
+    void ratingFollowsTheTariffNotTheCharge() {
+        assertThat(new RatedParcel(1, "TRF-1", BigDecimal.ONE, standard, new BigDecimal("5.61")).rating()).isEqualTo(Rating.RATED);
+        assertThat(new RatedParcel(1, "TRF-1", BigDecimal.ONE, null, null).rating()).isEqualTo(Rating.UNRATED);
+    }
 }

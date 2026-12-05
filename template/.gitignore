@@ -3,3 +3,4 @@ target/
 *.iml
 *.tar
 .DS_Store
+.jqwik-database

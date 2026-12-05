@@ -15,10 +15,12 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -84,5 +86,47 @@ class S3ManifestArchiveTest {
         verify(s3).deleteObject(request.capture());
         assertThat(request.getValue().bucket()).isEqualTo(BUCKET);
         assertThat(request.getValue().key()).isEqualTo(KEY);
+    }
+
+    @Test
+    void fetchReadsTheKeyFromTheConfiguredBucket() {
+        when(s3.getObjectAsBytes(any(GetObjectRequest.class)))
+                .thenReturn(ResponseBytes.fromByteArray(GetObjectResponse.builder().build(), RAW));
+
+        archive.fetch(KEY);
+
+        ArgumentCaptor<GetObjectRequest> request = ArgumentCaptor.forClass(GetObjectRequest.class);
+        verify(s3).getObjectAsBytes(request.capture());
+        assertThat(request.getValue().bucket()).isEqualTo(BUCKET);
+        assertThat(request.getValue().key()).isEqualTo(KEY);
+    }
+
+    @Test
+    void otherS3FailuresOnFetchAreNotTurnedIntoNotFound() {
+        // only NoSuchKey means "no manifest"; access denied or S3 down must surface as an error (500)
+        when(s3.getObjectAsBytes(any(GetObjectRequest.class)))
+                .thenThrow(S3Exception.builder().statusCode(503).message("Slow Down").build());
+
+        assertThatThrownBy(() -> archive.fetch(KEY)).isInstanceOf(S3Exception.class);
+    }
+
+    @Test
+    void archiveKeepsNonAsciiBytesUnchanged() throws Exception {
+        byte[] raw = "{\"name\":\"Kurier Müller – Ålesund ✓\"}".getBytes(StandardCharsets.UTF_8);
+
+        archive.archive(KEY, raw);
+
+        ArgumentCaptor<RequestBody> body = ArgumentCaptor.forClass(RequestBody.class);
+        verify(s3).putObject(any(PutObjectRequest.class), body.capture());
+        assertThat(body.getValue().contentStreamProvider().newStream().readAllBytes()).isEqualTo(raw);
+        assertThat(body.getValue().optionalContentLength()).contains((long) raw.length);
+    }
+
+    @Test
+    void failedPutIsNotSwallowed() {
+        when(s3.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+                .thenThrow(S3Exception.builder().statusCode(500).build());
+
+        assertThatThrownBy(() -> archive.archive(KEY, RAW)).isInstanceOf(S3Exception.class);
     }
 }

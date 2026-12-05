@@ -9,6 +9,7 @@ import de.campusshop.dispatch.model.ShipmentState;
 import de.campusshop.dispatch.service.ManifestReader;
 import de.campusshop.dispatch.service.ShipmentQueryService;
 import de.campusshop.dispatch.service.ShipmentRegistrationService;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -23,14 +24,17 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -164,5 +168,121 @@ class ShipmentControllerTest {
                 .andExpect(status().isNoContent());
 
         verify(queries).delete(SHIPMENT_REF);
+    }
+
+    @Test
+    void invalidManifestIs400WithTheViolationsAndNothingIsRegistered() throws Exception {
+        String zeroWeight = MANIFEST.replace("\"weightKg\": 2.5", "\"weightKg\": 0");
+
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content(zeroWeight))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.detail").value("Manifest validation failed"))
+                .andExpect(jsonPath("$.path").value("/dispatch/manifests"))
+                .andExpect(jsonPath("$.violations[0]").value("parcels[0].weightKg: must be greater than 0"));
+
+        verifyNoInteractions(registration);
+    }
+
+    @Test
+    void wrongFieldTypeIs400ValidationFailed() throws Exception {
+        String notADate = MANIFEST.replace("\"2026-11-20\"", "\"20/11/2026\"");
+
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content(notADate))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.detail").value("Manifest field has the wrong type"))
+                .andExpect(jsonPath("$.violations[0]").value(containsString("dispatchDate")));
+
+        verifyNoInteractions(registration);
+    }
+
+    @Test
+    void problemReportWithoutViolationsOmitsTheField() throws Exception {
+        when(queries.find("unknown")).thenThrow(new ShipmentNotFoundException("unknown"));
+
+        mvc.perform(get("/shipments/{ref}", "unknown"))
+                .andExpect(jsonPath("$.violations").doesNotExist())
+                .andExpect(jsonPath("$.detail").value("No shipment exists for shipmentRef unknown"));
+    }
+
+    @Test
+    void nonJsonContentTypeIs415RequestRejected() throws Exception {
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.TEXT_PLAIN).content(MANIFEST))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.errorCode").value("REQUEST_REJECTED"));
+
+        verifyNoInteractions(registration);
+    }
+
+    @Test
+    void wrongMethodIs405RequestRejected() throws Exception {
+        mvc.perform(put("/shipments/{ref}", SHIPMENT_REF).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.errorCode").value("REQUEST_REJECTED"));
+    }
+
+    @Test
+    void unknownPathIs404RequestRejected() throws Exception {
+        mvc.perform(get("/shipment/{ref}", SHIPMENT_REF))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("REQUEST_REJECTED"));
+    }
+
+    @Test
+    void unknownManifestIs404() throws Exception {
+        when(queries.manifest("unknown")).thenThrow(new ShipmentNotFoundException("unknown"));
+
+        mvc.perform(get("/shipments/{ref}/manifest", "unknown"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("SHIPMENT_NOT_FOUND"));
+    }
+
+    @Test
+    void deleteOfAnUnknownShipmentIs404() throws Exception {
+        doThrow(new ShipmentNotFoundException("unknown")).when(queries).delete("unknown");
+
+        mvc.perform(delete("/shipments/{ref}", "unknown"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("SHIPMENT_NOT_FOUND"));
+    }
+
+    @Test
+    void carrierWithoutShipmentsIsAnEmptyList() throws Exception {
+        when(queries.listByCarrier(CARRIER_ID)).thenReturn(List.of());
+
+        mvc.perform(get("/carriers/{carrierId}/shipments", CARRIER_ID))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+    }
+
+    @Test
+    void internalErrorDoesNotLeakTheExceptionMessage() throws Exception {
+        when(queries.find(SHIPMENT_REF)).thenThrow(new IllegalStateException("table campusshop-shipments not found"));
+
+        mvc.perform(get("/shipments/{ref}", SHIPMENT_REF))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.errorCode").value("INTERNAL_ERROR"))
+                .andExpect(jsonPath("$.detail").value("Unexpected server error"));
+    }
+
+    @Test
+    @Disabled("BUG: an empty request body raises HttpMessageNotReadableException, which ProblemReportAdvice has no "
+            + "handler for, so it falls through to the catch-all and answers 500 INTERNAL_ERROR instead of 400")
+    void emptyBodyIs400() throws Exception {
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content(""))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(registration);
+    }
+
+    @Test
+    @Disabled("BUG: the body 'null' is parsed to a null manifest; Validator.validate(null) throws "
+            + "IllegalArgumentException and the request ends in 500 INTERNAL_ERROR instead of 400")
+    void jsonNullBodyIs400() throws Exception {
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content("null"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(registration);
     }
 }

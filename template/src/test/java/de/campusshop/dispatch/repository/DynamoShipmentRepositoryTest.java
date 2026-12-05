@@ -12,6 +12,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
@@ -168,5 +170,83 @@ class DynamoShipmentRepositoryTest {
         verify(dynamo).deleteItem(request.capture());
         assertThat(request.getValue().tableName()).isEqualTo(TABLE);
         assertThat(request.getValue().key().get("shipmentRef").s()).isEqualTo(item.shipmentRef());
+    }
+
+    @Test
+    void getUsesTheConfiguredTableAndOnlyThePartitionKey() {
+        when(dynamo.getItem(any(GetItemRequest.class))).thenReturn(GetItemResponse.builder().build());
+
+        repository.get(item.shipmentRef());
+
+        ArgumentCaptor<GetItemRequest> request = ArgumentCaptor.forClass(GetItemRequest.class);
+        verify(dynamo).getItem(request.capture());
+        assertThat(request.getValue().tableName()).isEqualTo(TABLE);
+        assertThat(request.getValue().key()).containsOnlyKeys("shipmentRef");
+    }
+
+    @Test
+    void manifestExistsIsFalseWhenTheIndexHasNoMatch() {
+        when(dynamo.query(any(QueryRequest.class))).thenReturn(QueryResponse.builder().count(0).build());
+
+        assertThat(repository.manifestExists("0a1b2c3d-0000-4a6b-8c7d-000000000099")).isFalse();
+    }
+
+    @Test
+    void manifestExistsAsksTheTableForAtMostOneItem() {
+        when(dynamo.query(any(QueryRequest.class))).thenReturn(QueryResponse.builder().count(1).build());
+
+        repository.manifestExists(item.manifestNo());
+
+        ArgumentCaptor<QueryRequest> request = ArgumentCaptor.forClass(QueryRequest.class);
+        verify(dynamo).query(request.capture());
+        assertThat(request.getValue().tableName()).isEqualTo(TABLE);
+        assertThat(request.getValue().keyConditionExpression()).isEqualTo("manifestNo = :m");
+        assertThat(request.getValue().limit()).isEqualTo(1);
+    }
+
+    @Test
+    void listByCarrierOfACarrierWithoutShipmentsIsEmpty() {
+        when(dynamo.queryPaginator(any(QueryRequest.class)))
+                .thenAnswer(invocation -> new QueryIterable(dynamo, invocation.getArgument(0)));
+        when(dynamo.query(any(QueryRequest.class))).thenReturn(QueryResponse.builder().items(List.of()).build());
+
+        assertThat(repository.listByCarrier(CARRIER_ID)).isEmpty();
+
+        ArgumentCaptor<QueryRequest> request = ArgumentCaptor.forClass(QueryRequest.class);
+        verify(dynamo).queryPaginator(request.capture());
+        assertThat(request.getValue().tableName()).isEqualTo(TABLE);
+        assertThat(request.getValue().keyConditionExpression()).isEqualTo("carrierId = :c");
+    }
+
+    @Test
+    void totalChargeKeepsItsTrailingZeroThroughPutAndGet() {
+        // 16.90 must be written as the number 16.90, not 16.9 or 1.69E+1
+        ShipmentItem roundTotal = new ShipmentItem(item.shipmentRef(), item.manifestNo(), CARRIER_ID, item.dispatchDate(),
+                item.registeredAt(), ShipmentState.REGISTERED, 1, new BigDecimal("16.90"), item.manifestKey());
+        Map<String, AttributeValue> attributes = storedAttributes(roundTotal);
+        when(dynamo.getItem(any(GetItemRequest.class))).thenReturn(GetItemResponse.builder().item(attributes).build());
+
+        assertThat(attributes.get("totalCharge").n()).isEqualTo("16.90");
+        assertThat(repository.get(item.shipmentRef()).orElseThrow().totalCharge()).isEqualTo(new BigDecimal("16.90"));
+    }
+
+    @Test
+    void zeroTotalAndLargeTotalAreWrittenAsPlainNumbers() {
+        ShipmentItem unrated = new ShipmentItem("a-zero", item.manifestNo(), CARRIER_ID, item.dispatchDate(),
+                item.registeredAt(), ShipmentState.REGISTERED, 3, new BigDecimal("0.00"), item.manifestKey());
+        ShipmentItem large = new ShipmentItem("b-large", item.manifestNo(), CARRIER_ID, item.dispatchDate(),
+                item.registeredAt(), ShipmentState.REGISTERED, 3, new BigDecimal("1E+7").setScale(2), item.manifestKey());
+
+        assertThat(storedAttributes(unrated).get("totalCharge").n()).isEqualTo("0.00");
+        assertThat(storedAttributes(large).get("totalCharge").n()).isEqualTo("10000000.00");
+    }
+
+    @Test
+    void failuresOfTheClientAreNotSwallowed() {
+        // the service relies on put throwing so it can remove the archived manifest (§4.0 step 6)
+        when(dynamo.putItem(any(PutItemRequest.class)))
+                .thenThrow(DynamoDbException.builder().message("ProvisionedThroughputExceeded").build());
+
+        assertThatThrownBy(() -> repository.put(item)).isInstanceOf(DynamoDbException.class);
     }
 }
