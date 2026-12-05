@@ -16,9 +16,12 @@ import java.util.Optional;
 /**
  * Read and delete operations on registered shipments. Unknown shipments end in
  * {@code ShipmentNotFoundException} (404).
- *
- * <p>TODO (student): implement the four methods and document your deletion policy here — see
- * CW2 spec §2.1.
+ * <p><b>Deletion policy:</b> delete method removes the shipment completely and answers
+ * {@code 204 No Content}; the archived manifest is not retained. The shipment item is first read
+ * from DynamoDB ({@code GetItem}) to get its {@code manifestKey}; an unknown {@code shipmentRef}
+ * ends in 404 and nothing is deleted. Then the DynamoDB item is deleted, then the S3 object under
+ * {@code manifestKey}. The index is deleted first so that a failed S3 delete can only leave an
+ * unreferenced manifest behind, never a shipment item that points at a missing manifest.
  */
 @Service
 public class ShipmentQueryService {
@@ -80,5 +83,6 @@ public class ShipmentQueryService {
         }
         shipments.remove(shipmentRef);
         archive.remove(shipmentItem.get().manifestKey());
+        log.info("Deleted shipment {}", shipmentRef);
     }
 }

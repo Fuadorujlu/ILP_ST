@@ -16,7 +16,7 @@ import java.util.Optional;
  * <p>Base URL and timeouts are already set on the injected {@link RestClient} in
  * {@link de.campusshop.dispatch.config.TariffClientConfig}.
  *
- * <p>TODO (student): implement {@link #findTariff(String)} — see CW2 spec §3.
+ *
  */
 @Component
 @ConditionalOnProperty(name = "tariff-service.mode", havingValue = "rest", matchIfMissing = true)

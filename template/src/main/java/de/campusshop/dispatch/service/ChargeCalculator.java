@@ -10,7 +10,7 @@ import java.math.RoundingMode;
  * Prices one parcel: {@code (baseFee + pricePerKg × weightKg) × (1 + fuelSurchargeRate)}, rounded
  * half-up to two decimals.
  *
- * <p>TODO (student): implement {@link #charge} — see CW2 spec §3.3.
+ *
  */
 @Component
 public class ChargeCalculator {

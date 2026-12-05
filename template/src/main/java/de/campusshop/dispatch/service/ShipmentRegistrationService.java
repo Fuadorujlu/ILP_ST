@@ -25,8 +25,6 @@ import java.util.UUID;
 
 /**
  * Registers a validated manifest. Dependencies are wired for you through constructor injection.
- *
- * <p>TODO (student): implement {@link #register} in the order of CW2 spec §4.0 — duplicate check,
  * archive in S3, price every parcel, index in DynamoDB, and remove the archived object again if the
  * DynamoDB write fails.
  */
@@ -43,7 +41,7 @@ public class ShipmentRegistrationService {
     private final Clock clock;
 
     public ShipmentRegistrationService(ShipmentRepository shipments, ManifestArchive archive, TariffClient tariffClient,
-                                       ChargeCalculator calculator, ManifestMapper mapper, Clock clock) { // THERE WAS 2 chargecalculators  ??????
+                                       ChargeCalculator calculator, ManifestMapper mapper, Clock clock) {
         this.shipments = shipments;
         this.archive = archive;
         this.tariffClient = tariffClient;
@@ -84,6 +82,7 @@ public class ShipmentRegistrationService {
                 ));
             }
             else{
+                log.warn("Could not price parcel {} with tariffCode {} for shipment {}", i+1, parcel.tariffCode(), shipmentRef);
                 ratedParcels.add(new RatedParcel(
                         i+1,
                         parcel.tariffCode(),
