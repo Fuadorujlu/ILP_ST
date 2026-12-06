@@ -43,7 +43,7 @@ R18. The 2000 ms timeout per tariff call is in the spec. Calls run one after ano
 so n parcels wait at most n x 2 s, plus 1 s for the rest of the request.
 
 R22. The marker starts the container and polls health, so start-up must be bounded.
-My app starts in about X s, so 30 s leaves a safe margin and still catches a hung start.
+My app starts in about 2.08 s, so 30 s leaves a safe margin and still catches a hung start.
 
 R23. One bad request must not block later ones. The spec does not say this, but a
 service that stops working after an error is not usable.

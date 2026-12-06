@@ -1,5 +1,6 @@
 package de.campusshop.dispatch.client;
 
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,5 +28,11 @@ class SimulationTariffClientTest {
         assertThat(client.findTariff(   "TRF-X")).isEmpty();
         assertThat(client.findTariff("TRF-501")).isEmpty();
         assertThat(client.findTariff("PKG-1")).isEmpty();
+    }
+
+    @Test
+    @Disabled("BUG 5: a TRF number above the int range throws a NumberFormatException")
+    void hugeTariffNumberIsUnknown() {
+        assertThat(client.findTariff("TRF-99999999999")).isEmpty();
     }
 }

@@ -11,8 +11,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.List;
+import java.util.UUID;
 
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -134,5 +137,50 @@ class ShipmentApiIntegrationTest {
         mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content(manifest))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.errorCode").value("DUPLICATE_MANIFEST"));
+    }
+
+    @Test
+    void malformedJsonIs400MalformedManifest() throws Exception {
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content("{ \"manifestNo\": "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("MALFORMED_MANIFEST"));
+    }
+
+    @Test
+    void unknownShipmentManifestIs404() throws Exception {
+        mvc.perform(get("/shipments/{ref}/manifest", UUID.randomUUID().toString()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("SHIPMENT_NOT_FOUND"))
+                .andExpect(jsonPath("$.path").value(endsWith("/manifest")));
+    }
+
+    @Test
+    void unknownTariffStillRegisters() throws Exception {
+        String manifest = """
+                { "manifestNo": "%s",
+                  "carrier": { "carrierId": "9c8b7a65-4d3e-4f21-9a0b-1c2d3e4f5a6b", "contactEmail": "ops@campus-couriers.example" },
+                  "dispatchDate": "2026-11-20", "parcels": [ { "tariffCode": "TRF-999", "weightKg": 2.5 } ] }
+                """.formatted(UUID.randomUUID());
+
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content(manifest))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.parcels[0].rating").value("UNRATED"))
+                .andExpect(jsonPath("$.parcels[0].charge").value(nullValue()))
+                .andExpect(jsonPath("$.totalCharge").value(0.00));
+    }
+
+    @Test
+    void serviceKeepsWorkingAfterFailures() throws Exception {
+        String manifest = """
+                { "manifestNo": "%s",
+                  "carrier": { "carrierId": "9c8b7a65-4d3e-4f21-9a0b-1c2d3e4f5a6b", "contactEmail": "ops@campus-couriers.example" },
+                  "dispatchDate": "2026-11-20", "parcels": [ { "tariffCode": "TRF-1", "weightKg": 2.5 } ] }
+                """.formatted(UUID.randomUUID());
+
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content("{ \"manifestNo\": "));
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content(""));
+
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content(manifest))
+                .andExpect(status().isCreated());
     }
 }

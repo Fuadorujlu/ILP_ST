@@ -9,6 +9,7 @@ import de.campusshop.dispatch.model.ShipmentState;
 import de.campusshop.dispatch.service.ManifestReader;
 import de.campusshop.dispatch.service.ShipmentQueryService;
 import de.campusshop.dispatch.service.ShipmentRegistrationService;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -23,6 +24,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -164,5 +167,27 @@ class ShipmentControllerTest {
                 .andExpect(status().isNoContent());
 
         verify(queries).delete(SHIPMENT_REF);
+    }
+
+    @Test
+    @Disabled("BUG 1: an empty body falls into the 500 handler instead of giving 400")
+    void emptyBodyIs400() throws Exception {
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content(""))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(registration);
+    }
+
+    @Test
+    void errorBodyHasNoStackTraceOrSecret() throws Exception {
+        when(registration.register(any(), any())).thenThrow(new RuntimeException("password=hunter2"));
+
+        mvc.perform(post("/dispatch/manifests").contentType(MediaType.APPLICATION_JSON).content(MANIFEST))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.errorCode").value("INTERNAL_ERROR"))
+                .andExpect(content().string(not(containsString("hunter2"))))
+                .andExpect(content().string(not(containsString("Exception"))))
+                .andExpect(content().string(not(containsString("at de.campusshop"))))
+                .andExpect(content().string(not(containsString("trace"))));
     }
 }

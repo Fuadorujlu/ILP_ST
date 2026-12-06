@@ -7,7 +7,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import java.util.Optional;
 
 /**
@@ -46,8 +49,17 @@ public class RestTariffClient implements TariffClient {
             else{
                 return Optional.of(mapper.toTariff(tariffResponse));
             }
+        } catch (HttpClientErrorException.NotFound e){
+            log.warn("{} NOT_FOUND", tariffCode);
+            return Optional.empty();
+        } catch (RestClientResponseException e){
+            log.warn("{} HTTP_{}", tariffCode, e.getStatusCode().value());
+            return Optional.empty();
+        } catch (ResourceAccessException e){
+            log.warn("{} TIMEOUT_OR_IO", tariffCode);
+            return Optional.empty();
         } catch (RuntimeException e){
-            log.warn("{} not found", tariffCode);
+            log.warn("{} BAD_RESPONSE", tariffCode);
             return Optional.empty();
         }
     }

@@ -1,16 +1,28 @@
 package de.campusshop.dispatch.client;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.sun.net.httpserver.HttpServer;
+import de.campusshop.dispatch.config.TariffClientConfig;
+import de.campusshop.dispatch.config.TariffServiceProperties;
 import de.campusshop.dispatch.mapper.ManifestMapper;
 import de.campusshop.dispatch.model.Tariff;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.net.InetSocketAddress;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -76,5 +88,66 @@ class RestTariffClientTest {
 
         assertThat(tariff).isEmpty();
         server.verify();
+    }
+
+    @Test
+    void serverErrorIsLoggedAsHttp500() {
+        Logger clientLogger = (Logger) LoggerFactory.getLogger(RestTariffClient.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        clientLogger.addAppender(logs);
+        server.expect(requestTo(BASE_URL + "/tariffs/TRF-1"))
+                .andRespond(withServerError());
+
+        try {
+            Optional<Tariff> tariff = client.findTariff("TRF-1");
+
+            assertThat(tariff).isEmpty();
+            assertThat(logs.list)
+                    .filteredOn(event -> event.getLevel() == Level.WARN)
+                    .extracting(ILoggingEvent::getFormattedMessage)
+                    .anySatisfy(message -> assertThat(message).contains("TRF-1", "HTTP_500"));
+            server.verify();
+        } finally {
+            clientLogger.detachAppender(logs);
+        }
+    }
+
+    @Test
+    void slowTariffServiceIsCutOffWithinTheLimit() throws Exception {
+        HttpServer slowServer = HttpServer.create(new InetSocketAddress(0), 0);
+        ExecutorService handlers = Executors.newCachedThreadPool();
+        slowServer.createContext("/tariffs", exchange -> {
+            try {
+                Thread.sleep(5000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        slowServer.setExecutor(handlers);
+        slowServer.start();
+
+        try {
+            String url = "http://localhost:" + slowServer.getAddress().getPort();
+            new ApplicationContextRunner()
+                    .withUserConfiguration(TariffClientConfig.class)
+                    .withBean(RestClient.Builder.class, RestClient::builder)
+                    .withBean(TariffServiceProperties.class, () -> new TariffServiceProperties("rest", url, 2000))
+                    .run(context -> {
+                        RestTariffClient slowClient = new RestTariffClient(context.getBean(RestClient.class), new ManifestMapper());
+
+                        long start = System.nanoTime();
+                        Optional<Tariff> tariff = slowClient.findTariff("TRF-1");
+                        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+                        assertThat(tariff).isEmpty();
+                        assertThat(elapsedMs).isBetween(1900L, 3000L);
+                    });
+        } finally {
+            slowServer.stop(0);
+            handlers.shutdownNow();
+        }
     }
 }
