@@ -24,6 +24,7 @@ class SimulationTariffClientTest {
     @Test
     void codesOutsideTheCatalogAreUnknown() {
         assertThat(client.findTariff("TRF-0")).isEmpty();
+        assertThat(client.findTariff(   "TRF-X")).isEmpty();
         assertThat(client.findTariff("TRF-501")).isEmpty();
         assertThat(client.findTariff("PKG-1")).isEmpty();
     }
