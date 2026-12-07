@@ -23,6 +23,7 @@ import java.net.InetSocketAddress;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -114,7 +115,86 @@ class RestTariffClientTest {
     }
 
     @Test
+    void notFoundIsLoggedAsNotFound() {
+        Logger clientLogger = (Logger) LoggerFactory.getLogger(RestTariffClient.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        clientLogger.addAppender(logs);
+        server.expect(requestTo(BASE_URL + "/tariffs/TRF-350"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        try {
+            Optional<Tariff> tariff = client.findTariff("TRF-350");
+
+            assertThat(tariff).isEmpty();
+            assertThat(logs.list)
+                    .filteredOn(event -> event.getLevel() == Level.WARN)
+                    .extracting(ILoggingEvent::getFormattedMessage)
+                    .anySatisfy(message -> assertThat(message).contains("TRF-350 NOT_FOUND"));
+            server.verify();
+        } finally {
+            clientLogger.detachAppender(logs);
+        }
+    }
+
+    @Test
+    void invalidJsonIsLoggedAsBadResponse() {
+        Logger clientLogger = (Logger) LoggerFactory.getLogger(RestTariffClient.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        clientLogger.addAppender(logs);
+        server.expect(requestTo(BASE_URL + "/tariffs/TRF-1"))
+                .andRespond(withSuccess("{ \"tariffCode\": ", MediaType.APPLICATION_JSON));
+
+        try {
+            Optional<Tariff> tariff = client.findTariff("TRF-1");
+
+            assertThat(tariff).isEmpty();
+            assertThat(logs.list)
+                    .filteredOn(event -> event.getLevel() == Level.WARN)
+                    .extracting(ILoggingEvent::getFormattedMessage)
+                    .anySatisfy(message -> assertThat(message).contains("TRF-1", "BAD_RESPONSE"));
+            server.verify();
+        } finally {
+            clientLogger.detachAppender(logs);
+        }
+    }
+
+    @Test
     void slowTariffServiceIsCutOffWithinTheLimit() throws Exception {
+        withSlowTariffService(slowClient -> {
+            long start = System.nanoTime();
+            Optional<Tariff> tariff = slowClient.findTariff("TRF-1");
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+            assertThat(tariff).isEmpty();
+            assertThat(elapsedMs).isBetween(1900L, 3000L);
+        });
+    }
+
+    @Test
+    void timeoutIsLoggedAsTimeoutOrIo() throws Exception {
+        Logger clientLogger = (Logger) LoggerFactory.getLogger(RestTariffClient.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        clientLogger.addAppender(logs);
+
+        try {
+            withSlowTariffService(slowClient -> {
+                Optional<Tariff> tariff = slowClient.findTariff("TRF-1");
+
+                assertThat(tariff).isEmpty();
+                assertThat(logs.list)
+                        .filteredOn(event -> event.getLevel() == Level.WARN)
+                        .extracting(ILoggingEvent::getFormattedMessage)
+                        .anySatisfy(message -> assertThat(message).contains("TRF-1", "TIMEOUT_OR_IO"));
+            });
+        } finally {
+            clientLogger.detachAppender(logs);
+        }
+    }
+
+    private void withSlowTariffService(Consumer<RestTariffClient> test) throws Exception {
         HttpServer slowServer = HttpServer.create(new InetSocketAddress(0), 0);
         ExecutorService handlers = Executors.newCachedThreadPool();
         slowServer.createContext("/tariffs", exchange -> {
@@ -135,16 +215,7 @@ class RestTariffClientTest {
                     .withUserConfiguration(TariffClientConfig.class)
                     .withBean(RestClient.Builder.class, RestClient::builder)
                     .withBean(TariffServiceProperties.class, () -> new TariffServiceProperties("rest", url, 2000))
-                    .run(context -> {
-                        RestTariffClient slowClient = new RestTariffClient(context.getBean(RestClient.class), new ManifestMapper());
-
-                        long start = System.nanoTime();
-                        Optional<Tariff> tariff = slowClient.findTariff("TRF-1");
-                        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-
-                        assertThat(tariff).isEmpty();
-                        assertThat(elapsedMs).isBetween(1900L, 3000L);
-                    });
+                    .run(context -> test.accept(new RestTariffClient(context.getBean(RestClient.class), new ManifestMapper())));
         } finally {
             slowServer.stop(0);
             handlers.shutdownNow();

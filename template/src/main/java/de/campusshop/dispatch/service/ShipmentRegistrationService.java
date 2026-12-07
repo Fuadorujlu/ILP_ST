@@ -6,18 +6,23 @@ import de.campusshop.dispatch.dto.ParcelDto;
 import de.campusshop.dispatch.dto.ShipmentRecord;
 import de.campusshop.dispatch.exception.DuplicateManifestException;
 import de.campusshop.dispatch.mapper.ManifestMapper;
+import de.campusshop.dispatch.model.Discount;
 import de.campusshop.dispatch.model.RatedParcel;
 import de.campusshop.dispatch.model.ShipmentItem;
 import de.campusshop.dispatch.model.ShipmentState;
 import de.campusshop.dispatch.model.Tariff;
+import de.campusshop.dispatch.repository.DiscountRepository;
 import de.campusshop.dispatch.repository.ManifestArchive;
 import de.campusshop.dispatch.repository.ShipmentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -39,15 +44,25 @@ public class ShipmentRegistrationService {
     private final ChargeCalculator calculator;
     private final ManifestMapper mapper;
     private final Clock clock;
+    private final DiscountRepository discounts;
 
     public ShipmentRegistrationService(ShipmentRepository shipments, ManifestArchive archive, TariffClient tariffClient,
                                        ChargeCalculator calculator, ManifestMapper mapper, Clock clock) {
+        this(shipments, archive, tariffClient, calculator, mapper, clock, null);
+    }
+
+    /** @param discounts null outside the {@code inmemory} profile; parcels are then never discounted */
+    @Autowired
+    public ShipmentRegistrationService(ShipmentRepository shipments, ManifestArchive archive, TariffClient tariffClient,
+                                       ChargeCalculator calculator, ManifestMapper mapper, Clock clock,
+                                       @Nullable DiscountRepository discounts) {
         this.shipments = shipments;
         this.archive = archive;
         this.tariffClient = tariffClient;
         this.calculator = calculator;
         this.mapper = mapper;
         this.clock = clock;
+        this.discounts = discounts;
     }
 
     /**
@@ -59,6 +74,7 @@ public class ShipmentRegistrationService {
             throw new DuplicateManifestException(manifest.manifestNo());
         }
 
+        Instant registeredAt = clock.instant();
         String shipmentRef = UUID.randomUUID().toString();
         String manifestKey = "manifests/" + manifest.carrier().carrierId() + "/" + shipmentRef + ".json";
         archive.archive(manifestKey, rawManifest);
@@ -69,7 +85,8 @@ public class ShipmentRegistrationService {
         List<RatedParcel> ratedParcels = new ArrayList<>();
         for(int i = 0; i<parcelCount; i++) {
             ParcelDto parcel = manifest.parcels().get(i);
-            Optional<Tariff> tariff = tariffClient.findTariff(parcel.tariffCode());
+            Optional<Tariff> tariff = tariffClient.findTariff(parcel.tariffCode())
+                    .map(t -> effectiveTariff(parcel.tariffCode(), t, registeredAt));
             if(tariff.isPresent()) {
                 BigDecimal parcelCharge = calculator.charge(tariff.get(), parcel.weightKg());
                 totalCharge = totalCharge.add(parcelCharge);
@@ -97,7 +114,7 @@ public class ShipmentRegistrationService {
                 manifest.manifestNo(),
                 manifest.carrier().carrierId(),
                 manifest.dispatchDate(),
-                clock.instant(),
+                registeredAt,
                 ShipmentState.REGISTERED,
                 parcelCount,
                 totalCharge,
@@ -114,5 +131,23 @@ public class ShipmentRegistrationService {
 
         log.info("Registered shipment {}", shipmentRef);
         return mapper.toRecord(shipmentItem, ratedParcels);
+    }
+
+    /** The tariff with the discounted baseFee inside a discount window, otherwise unchanged. */
+    private Tariff effectiveTariff(String tariffCode, Tariff tariff, Instant time) {
+        if(discounts == null) {
+            return tariff;
+        }
+        Optional<Discount> discount = discounts.get(tariffCode).filter(d -> d.isActiveAt(time));
+        if(discount.isEmpty()) {
+            return tariff;
+        }
+        return new Tariff(
+                tariff.code(),
+                tariff.serviceName(),
+                discount.get().discountedCharge(),
+                tariff.pricePerKg(),
+                tariff.fuelSurchargeRate()
+        );
     }
 }

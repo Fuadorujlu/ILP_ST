@@ -1,5 +1,6 @@
 package de.campusshop.dispatch;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -12,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Starts the real application on a random port and checks it is healthy within 30 seconds.
  */
+@Tag("performance")
 class StartupTimeTest {
 
     @Test

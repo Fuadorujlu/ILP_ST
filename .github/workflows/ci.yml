@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 3 * * *" # nightly at 03:00 UTC, for fast and slow
+    - cron: "0 5 * * 0" # weekly on Sunday at 05:00 UTC, for mutation
+  workflow_dispatch: # manual trigger, for mutation
+
+# The jobs only read the code.
+permissions:
+  contents: read
+
+# The Maven project is in template, not in the repository root.
+defaults:
+  run:
+    working-directory: template
+
+jobs:
+  # Quick feedback on every change: unit, integration, system and jqwik tests.
+  # It also runs nightly, because slow only starts after it passes.
+  fast:
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.schedule == '0 3 * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Keeps the downloaded Maven dependencies until the pom changes.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+          cache-dependency-path: template/pom.xml
+      # The JaCoCo check in the pom fails this step below 90% line or branch coverage.
+      - name: Run the fast tests and check coverage
+        run: mvn -B test
+      # Also uploaded after a failure, because that is when the reports are needed.
+      - name: Upload the JaCoCo report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: jacoco-report
+          path: template/target/site/jacoco
+      - name: Upload the surefire reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports
+          path: template/target/surefire-reports
+
+  # LocalStack and Toxiproxy tests, which need Docker (already on the ubuntu runners).
+  # The performance tests run here too, because timing on shared runners is noisy
+  # and should not block a push or pull request.
+  slow:
+    needs: fast
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event.schedule == '0 3 * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+          cache-dependency-path: template/pom.xml
+      - name: Run the slow and performance tests
+        run: mvn -B test -Pslow
+
+  # Mutation testing checks how good the tests are. It takes too long to run on every push.
+  mutation:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 0'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+          cache-dependency-path: template/pom.xml
+      # PIT runs the tests itself, so they only have to be compiled first.
+      # The threshold in the pom fails this step below a score of 85%.
+      - name: Run PIT
+        run: mvn -B test-compile org.pitest:pitest-maven:mutationCoverage
+      - name: Upload the PIT report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pit-report
+          path: template/target/pit-reports

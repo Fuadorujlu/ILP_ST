@@ -3,9 +3,12 @@ package de.campusshop.dispatch.controller;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import de.campusshop.dispatch.dto.ProblemReport;
+import de.campusshop.dispatch.exception.ActiveDiscountException;
+import de.campusshop.dispatch.exception.DiscountValidationException;
 import de.campusshop.dispatch.exception.DuplicateManifestException;
 import de.campusshop.dispatch.exception.ManifestValidationException;
 import de.campusshop.dispatch.exception.ShipmentNotFoundException;
+import de.campusshop.dispatch.exception.TariffNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,6 +65,21 @@ public class ProblemReportAdvice {
     @ExceptionHandler(ShipmentNotFoundException.class)
     ResponseEntity<ProblemReport> notFound(ShipmentNotFoundException ex, HttpServletRequest request) {
         return report(HttpStatus.NOT_FOUND, "SHIPMENT_NOT_FOUND", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(DiscountValidationException.class)
+    ResponseEntity<ProblemReport> invalidDiscount(DiscountValidationException ex, HttpServletRequest request) {
+        return report(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", ex.getMessage(), request, ex.violations());
+    }
+
+    @ExceptionHandler(ActiveDiscountException.class)
+    ResponseEntity<ProblemReport> activeDiscount(ActiveDiscountException ex, HttpServletRequest request) {
+        return report(HttpStatus.CONFLICT, "ACTIVE_DISCOUNT", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(TariffNotFoundException.class)
+    ResponseEntity<ProblemReport> tariffNotFound(TariffNotFoundException ex, HttpServletRequest request) {
+        return report(HttpStatus.NOT_FOUND, "TARIFF_NOT_FOUND", ex.getMessage(), request, List.of());
     }
 
     /** Requests Spring rejects before a controller runs (unknown path, wrong method or media type). */
