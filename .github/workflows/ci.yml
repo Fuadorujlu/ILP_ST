@@ -48,6 +48,17 @@ jobs:
         with:
           name: surefire-reports
           path: template/target/surefire-reports
+      # Static analysis with SpotBugs and FindSecBugs. It reports all priorities but fails only on high,
+      # so the gate blocks real problems without being ignored for noise. Runs even if a test failed.
+      - name: Run SpotBugs
+        if: ${{ !cancelled() }}
+        run: mvn -B spotbugs:check
+      - name: Upload the SpotBugs report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: spotbugs-report
+          path: template/target/spotbugsXml.xml
 
   # LocalStack and Toxiproxy tests, which need Docker (already on the ubuntu runners).
   # The performance tests run here too, because timing on shared runners is noisy
@@ -66,6 +77,74 @@ jobs:
           cache-dependency-path: template/pom.xml
       - name: Run the slow and performance tests
         run: mvn -B test -Pslow
+      # Fails if the p95 registration time is more than 20% above the committed baseline.
+      # It uses the same p95 formula as RegistrationPerformanceTest, on the times it writes.
+      - name: Check p95 against the baseline
+        run: |
+          baseline=$(grep '^registration.p95.ms=' perf-baseline.properties | cut -d= -f2)
+          increase=$(grep '^registration.p95.max-increase=' perf-baseline.properties | cut -d= -f2)
+          p95=$(tail -n +2 target/registration-times.csv | sort -g \
+            | awk '{ t[NR] = $1 } END { i = int(0.95 * NR); if (i < 0.95 * NR) i++; printf "%.2f", t[i] }')
+          limit=$(awk -v b="$baseline" -v x="$increase" 'BEGIN { printf "%.2f", b * (1 + x) }')
+          echo "Baseline p95: $baseline ms. New p95: $p95 ms. Limit: $limit ms."
+          echo "Registration p95: $p95 ms (baseline $baseline ms, limit $limit ms)" >> "$GITHUB_STEP_SUMMARY"
+          if awk -v p="$p95" -v l="$limit" 'BEGIN { exit !(p > l) }'; then
+            echo "::error::p95 $p95 ms is more than 20% above the baseline $baseline ms"
+            exit 1
+          fi
+      - name: Upload the slow surefire reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: slow-surefire-reports
+          path: template/target/surefire-reports
+      - name: Upload the registration times
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: registration-times
+          path: template/target/registration-times.csv
+
+  # Mutation testing on pull requests, limited to the production classes the pull request changes.
+  # This keeps it to about a minute, so it can run on every pull request.
+  mutation-pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      # The full history is needed to diff against the base branch.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+          cache-dependency-path: template/pom.xml
+      # Turns each added or changed file under src/main/java into a class name, plus its inner classes.
+      - name: Find the changed classes
+        id: changed
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          classes=$(git diff --name-only --relative --diff-filter=AM "origin/$BASE_REF...HEAD" -- 'src/main/java/*.java' \
+            | sed -e 's|^src/main/java/||' -e 's|\.java$||' -e 's|/|.|g' \
+            | awk '{ printf "%s%s,%s$*", (NR > 1 ? "," : ""), $0, $0 }')
+          echo "Changed classes: ${classes:-none}"
+          echo "classes=$classes" >> "$GITHUB_OUTPUT"
+      # The same 85% threshold and slow test exclusion as the weekly run, from the pom.
+      # A change to an interface or record alone gives no mutants, which should not fail the job.
+      - name: Run PIT on the changed classes
+        if: steps.changed.outputs.classes != ''
+        env:
+          CLASSES: ${{ steps.changed.outputs.classes }}
+        run: mvn -B test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses="$CLASSES" -DfailWhenNoMutations=false
+      - name: Upload the PIT report
+        if: ${{ !cancelled() && steps.changed.outputs.classes != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pit-pr-report
+          path: template/target/pit-reports
 
   # Mutation testing checks how good the tests are. It takes too long to run on every push.
   mutation:
