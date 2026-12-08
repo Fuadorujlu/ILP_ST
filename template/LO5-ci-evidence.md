@@ -10,7 +10,7 @@ The pipeline is `.github/workflows/ci.yml`. The thresholds are in `template/pom.
 |---|---|---|
 | Perf gate stops main when the baseline file is missing | [Run 48008133563](https://github.com/Fuadorujlu/ILP_ST/actions/runs/48008133563) on `a6ee6f4` | fast passed (110 tests, 0 failures, coverage met, SpotBugs 0 High). slow tests passed with p95 3.64 ms, then the perf step failed with limit 0.00 ms |
 | A deliberately broken test fails fast | [Run 48010958992](https://github.com/Fuadorujlu/ILP_ST/actions/runs/48010958992) on `demo-broken-test` | `allUnratedTotalIsZero` failed (expected 1.00), 110 tests, 1 failure. slow did not start |
-| The failing PR cannot be merged | PR_URL_HERE | fast red, merge blocked by branch protection |
+| The failing PR cannot be merged | https://github.com/Fuadorujlu/ILP_ST/pull/1 | fast red, merge blocked by branch protection |
 
 ## 2. Screenshots
 
