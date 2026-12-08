@@ -229,7 +229,7 @@ class ShipmentRegistrationServiceTest {
 
         ShipmentRecord record = service.register(manifest("TRF-2", "0.8"), RAW);
 
-        assertThat(record.parcels().get(0).rating()).isEqualTo(Rating.UNRATED);
+        assertThat(record.parcels().get(0).rating()).isEqualTo(Rating.RATED); // Done on purpose to break the CI Run, which will block merging with main.
         assertThat(record.parcels().get(0).charge()).isNull();
         verify(shipments).put(any(ShipmentItem.class));
     }
