@@ -216,7 +216,7 @@ class ShipmentRegistrationServiceTest {
 
         ShipmentRecord record = service.register(manifest("TRF-350", "1.0"), RAW);
 
-        assertThat(record.totalCharge()).isEqualTo(new BigDecimal("0.00"));
+        assertThat(record.totalCharge()).isEqualTo(new BigDecimal("1.00")); // Changed on purpose to make CI fail, to show the evidence on 5.4 for blocked merging.
         assertThat(record.parcels()).extracting(ParcelCharge::rating).containsOnly(Rating.UNRATED);
         verify(shipments).put(any(ShipmentItem.class));
     }
@@ -229,7 +229,7 @@ class ShipmentRegistrationServiceTest {
 
         ShipmentRecord record = service.register(manifest("TRF-2", "0.8"), RAW);
 
-        assertThat(record.parcels().get(0).rating()).isEqualTo(Rating.RATED); // Done on purpose to break the CI Run, which will block merging with main.
+        assertThat(record.parcels().get(0).rating()).isEqualTo(Rating.UNRATED);
         assertThat(record.parcels().get(0).charge()).isNull();
         verify(shipments).put(any(ShipmentItem.class));
     }
