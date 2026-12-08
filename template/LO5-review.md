@@ -65,8 +65,7 @@ The other classes are thin or already well covered by tests and mutation testing
 
 ## 6. Static analysis results
 
-34 findings, 0 High, 19 Medium, 15 Low, so the gate passes. Full list in spotbugs-findings.md.
-
+34 findings, 0 High, 19 Medium, 15 Low, so the gate passes. 
 | Bug type | Count | Real issue? |
 |---|---|---|
 | EI_EXPOSE_REP2 / EI_EXPOSE_REP | 13 + 3 | Mostly noise for Spring beans. Real for records that keep a caller's list, but no code changes those lists |
