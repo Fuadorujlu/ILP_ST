@@ -1,6 +1,16 @@
 # Test plan
 
-This plan describes how I decide what to test and how the test set grows as the functionality of the project grows. It is written in a test-driven style (Y&P Ch. 20). It is the process I follow each time a requirement is added or changed, together with the record of what that process produced. Requirements R1 to R27 and their specifications come from the requirements.md document.
+**Purpose.** The LO2 plan. It is the process I follow each time a requirement is added or changed, written in a test-driven style (Y&P Ch. 20), together with what that process produced. Requirements R1 to R27 come from requirements.md. R28 to R35 are defined in section 5.
+
+| Section | Content |
+|---|---|
+| 1 | The six-step process for a new requirement |
+| 2 | Order of building (bottom-up stages) |
+| 3 | How my tests shaped the code |
+| 4 | Worked example on an existing requirement, R16 |
+| 5 | Worked example on a new feature, time-limited discount (R28 to R35) |
+| 6 | Traceability, requirement to test class |
+| 7 | How the plan is run |
 
 ## 1. The process for a new requirement
 
@@ -15,7 +25,7 @@ When a requirement arrives I go through six development steps.
 | 5. Scaffolding | What has to be replaced to test it in isolation (Y&P Ch. 17)? | Mocks, stubs, a fixed Clock or an in-memory profile |
 | 6. Red, green, refactor | Write the tests, watch them fail, write the code, then clean up with the tests as a safety net | New tests in the suite and an updated traceability table |
 
-The level analysis in step 2 always asks the same questions.
+**Level analysis used in step 2**
 
 | Level | What I look for | Typical technique |
 |---|---|---|
@@ -64,7 +74,12 @@ I wrote the tests against the requirements while the code was being built, so se
 | ShipmentApiIntegrationTest, full cycle in-process | The whole app without Docker or the real tariff service | The inmemory profile with InMemoryManifestArchive, InMemoryShipmentRepository and SimulationTariffClient. This scaffolding became part of the project |
 | RestTariffClientTest, 404 and 500 return empty | No exception from the client | findTariff catches every RuntimeException and returns empty |
 
-Two of these also showed me weaknesses that the next round has to cover. The catch-all in RestTariffClient logs every failure as "not found", so a timeout and a 500 look the same in the logs (R27). The registration service builds the S3 key inline instead of using ManifestKeys, so the key format is only checked through the service test (R21).
+Two of these also showed me weaknesses that the next round had to cover.
+
+| Weakness | Status |
+|---|---|
+| The catch-all in RestTariffClient logged every failure as "not found", so a timeout and a 500 looked the same in the logs (R27) | Fixed. Each failure now logs its own reason (LO2-instrumentation.md, I1) |
+| The registration service builds the S3 key inline instead of using ManifestKeys, so the key format is only checked through the service test (R21) | Open (LO5-review.md, I12) |
 
 ## 4. Worked example on an existing requirement, R16
 
@@ -77,7 +92,7 @@ R16 says that if the tariff service returns 404, a server error or invalid JSON,
 | Level | Needed? | Conclusion | Tests |
 |---|---|---|---|
 | Unit | Yes | The rule "no tariff means UNRATED, total ignores the parcel" is pure logic | ManifestMapperTest unrated parcel, ShipmentRegistrationServiceTest unknown tariff and all-unrated total |
-| Integration | Yes | Each failure mode reaches the client in a different way (status code, bad body, no answer), so each one is a separate partition | RestTariffClientTest 404, 500 and timeout, SimulationTariffClientTest unknown codes. Invalid JSON is planned together with the failure reason logs |
+| Integration | Yes | Each failure mode reaches the client in a different way (status code, bad body, no answer), so each one is a separate partition | RestTariffClientTest 404, 500, invalid JSON and timeout, SimulationTariffClientTest unknown codes |
 | System | Yes | A client must see 201, not 500, when a parcel cannot be priced | ShipmentApiIntegrationTest unknownTariffStillRegisters |
 | Process and quality | Yes | A tariff service that never answers makes every registration slow | Covered by R18 with a timing test |
 | Misuse | Yes | A tariff code the client was never meant to handle, such as one too large for an int, must still end as UNRATED | SimulationTariffClientTest hugeTariffNumberIsUnknown (bug 5) |
@@ -88,11 +103,11 @@ R16 says that if the tariff service returns 404, a server error or invalid JSON,
 
 **Step 5, scaffolding.** A mocked HTTP server for status codes and bad bodies. A real local HTTP server that accepts the connection and waits 5 s, for the timeout. The simulated catalogue for system tests.
 
-**Result.** The analysis gave four failure partitions. 404, 500 and the timeout are now tested at integration level, and the system test shows an unknown tariff still gives 201. Testing this seam also exposed two faults, a tariff code too large for an int (bug 5) and a tariff with no fees (bug 6). Both are kept as disabled tests. Invalid JSON is the last partition still to test.
+**Result.** The analysis gave four failure partitions. 404, 500, invalid JSON and the timeout are all tested at integration level, each with a log check for its failure reason (4/4). The system test shows an unknown tariff still gives 201. Testing this seam also exposed two faults, a tariff code too large for an int (bug 5) and a tariff with no fees (bug 6). Both are kept as disabled tests.
 
 ## 5. Worked example on a new feature, time-limited discount
 
-This feature is hypothetical and has no production code. It shows the same process applied to a requirement that does not exist yet. Staff can set a lower price for an item for a fixed time window.
+This section was written before the feature was built. It shows the same process applied to a requirement that did not exist yet. Staff can set a lower price for an item for a fixed time window. Where the built feature differs from this plan is listed in LO3-techniques.md section 3, and the results are in test-results.md.
 
 **Step 1, classify.** The feature adds eight requirements.
 
@@ -182,4 +197,4 @@ Each requirement is traced to the tests planned for it, the level and the techni
 
 ## 7. How the plan is run
 
-All tests run on every push through the CI workflow, so each stage is a regression suite for the stages after it. When a new requirement goes through section 1, its regression set from step 3 is run before and after the change. A test that exposes a real bug is kept and marked disabled with the bug described, so the finding is recorded and the build stays green. Coverage from JaCoCo and the mutation score from PIT are checked against the exit criteria.
+All tests run on every push through the CI workflow, so each stage is a regression suite for the stages after it. When a new requirement goes through section 1, its regression set from step 3 is run before and after the change. A test that exposes a real bug is kept and marked disabled with the bug described, so the finding is recorded and the build stays green. Coverage from JaCoCo and the mutation score from PIT are checked against the CI gates (90% line and branch coverage, 85% mutation score).
