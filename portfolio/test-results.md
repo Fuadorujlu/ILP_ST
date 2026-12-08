@@ -16,7 +16,6 @@ Results for commit addca39. Requirement IDs refer to requirements.md (R1 to R27)
 | | R22 start-up | 2.1 s (limit 30 s) |
 | Concurrency safety | Planted race on R34 | Caught in every run (100/100, 95% lower bound 96.4%), 0 false alarms in 100 runs |
 
-![Line, branch and mutation score as the suite grew](test-results-chart.png)
 
 ## Requirements
 
@@ -48,7 +47,7 @@ Results for commit addca39. Requirement IDs refer to requirements.md (R1 to R27)
 | R24 | Pass | RegistrationPerformanceTest |
 | R25 | Pass | ShipmentControllerTest, ShipmentApiIntegrationTest |
 | R26 | Pass (inspection) | Review checklist |
-| R27 | Pass | ShipmentRegistrationServiceTest |
+| R27 | Partly, 2 of 4 events | ShipmentRegistrationServiceTest |
 | R28 | Pass | DiscountModelTest, DiscountApiIntegrationTest |
 | R29 | Pass | DiscountServiceTest, DiscountPropertiesTest |
 | R30 | Pass | DiscountServiceTest, DiscountModelTest |
